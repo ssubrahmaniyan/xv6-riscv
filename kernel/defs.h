@@ -58,6 +58,7 @@ void            itrunc(struct inode*);
 void*           kalloc(void);
 void            kfree(void *);
 void            kinit(void);
+long            freemem(void);
 
 // log.c
 void            initlog(int, struct superblock*);
