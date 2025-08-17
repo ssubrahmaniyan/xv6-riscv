@@ -64,6 +64,7 @@ sys_sleep(void)
   argint(0, &n);
   if(n < 0)
     n = 0;
+  backtrace(); // backtrace the calls for sleep
   acquire(&tickslock);
   ticks0 = ticks;
   while(ticks - ticks0 < n){

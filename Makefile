@@ -140,6 +140,7 @@ UPROGS=\
 	$U/_wc\
 	$U/_zombie\
 	$U/_HelloWorld\
+	$U/_bttest\
 	$U/_trace\
 	$U/_PingPong\
 	$U/_Mycat\

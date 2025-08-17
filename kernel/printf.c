@@ -136,6 +136,7 @@ printf(char *fmt, ...)
 void
 panic(char *s)
 {
+  backtrace();
   panicking = 1;
   printf("panic: ");
   printf("%s\n", s);
@@ -148,4 +149,26 @@ void
 printfinit(void)
 {
   initlock(&pr.lock, "pr");
+}
+
+void
+backtrace(void)
+{
+  uint64 fp = r_fp(); // read the current value of the frame pointer 
+  uint64 stack_low = PGROUNDDOWN(fp);
+  uint64 stack_high = stack_low + PGSIZE;
+  
+  uint64 ret_addr, newfp;
+
+  printf("backtrace:\n");
+  
+  while(fp >= stack_low +16 && fp < stack_high){
+    ret_addr = *(uint64 *)(fp - 8);
+    printf("0x%lx\n", ret_addr);
+    newfp = *(uint64 *)(fp - 16);
+
+    if(newfp <= fp || newfp < stack_low || newfp >= stack_high)break;
+
+    fp = newfp;
+  }
 }
