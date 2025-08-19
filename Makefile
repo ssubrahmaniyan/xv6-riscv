@@ -147,6 +147,7 @@ UPROGS=\
 	$U/_Find\
 	$U/_Freemem\
 	$U/_Xargs\
+	$U/_Uptime\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
