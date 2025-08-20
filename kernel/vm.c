@@ -501,3 +501,35 @@ ismapped(pagetable_t pagetable, uint64 va)
   }
   return 0;
 }
+ 
+void vmprint(pagetable_t pagetable){
+  // static runs only one time
+
+  static int level = 2; // level of the pagetable we are at
+  if(level == 2)printf("page table %p\n", pagetable);
+
+  // search each of the entry in the page table
+  for(int i = 0; i < 512; i++){
+    pte_t entry = pagetable[i];
+    // check if the pte is valid
+     if(entry & PTE_V){
+      uint64 pa = PTE2PA(entry);
+
+      // children are valid page tables 
+      if(level == 2){
+        printf("..%d: pte %p pa %p\n", i, (void *)entry, (void *)pa);
+      }
+      else if(level == 1){
+        printf(".. ..%d: pte %p pa %p\n", i, (void *)entry, (void *)pa);
+      }
+      else{
+        printf(".. .. ..%d: pte %p pa %p\n", i, (void *)entry, (void *)pa);
+      }
+      if(level != 0 && (entry & (PTE_W | PTE_R | PTE_X)) == 0){
+        level--;
+        vmprint((pagetable_t)pa);
+        level++;
+      }
+    }
+  }
+ }
