@@ -144,6 +144,7 @@ UPROGS=\
 	$U/_trace\
 	$U/_PingPong\
 	$U/_Mycat\
+	$U/_alarmtest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

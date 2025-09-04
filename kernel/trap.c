@@ -68,6 +68,20 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+
+    // code to handle the alarm when ticks are received 
+    struct proc *p = myproc();
+    if(p && p->state == RUNNING && p->alarm_ticks > 0){ // check if the process is running and has alarm armed
+      if(p->alarm_active == 0){ // prevent reentrant calls
+        if(--p->alarm_ticks_left <= 0){ // check if enough ticks have happened
+          memmove(&p->alarm_trapframe, p->trapframe, sizeof(struct trapframe)); // copy content
+
+          p->alarm_active = 1; // set alarm to active to prevent rentrancy
+          p->alarm_ticks_left = p->alarm_ticks; // reset ticks left for next alarm
+          p->trapframe->epc = p->alarm_handler; // point of return when syscall handler returns
+        }
+      }
+    } 
   } else if((r_scause() == 15 || r_scause() == 13) &&
             vmfault(p->pagetable, r_stval(), (r_scause() == 13)? 1 : 0) != 0) {
     // page fault on lazily-allocated page

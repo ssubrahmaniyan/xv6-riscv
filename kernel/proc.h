@@ -92,7 +92,13 @@ struct proc {
   int xstate;                  // Exit status to be returned to parent's wait
   int pid;                     // Process ID
   int trace_mask;               // mask for which system calls must be traced
-                               
+  
+  int alarm_ticks;              // to hold the number of ticks per alarm for this process 
+  int alarm_ticks_left;    // hold the number of ticks left before next alarm 
+  uint64 alarm_handler;         // hold the pointer to the handler function
+  struct trapframe alarm_trapframe; // hold the trapframe when a switch is made
+  int alarm_active;             // flagging if the alarm is active to prevent reentrancy
+
   // wait_lock must be held when using this:
   struct proc *parent;         // Parent process
 

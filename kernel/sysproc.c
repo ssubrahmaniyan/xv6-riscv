@@ -113,3 +113,40 @@ sys_trace(void)
   release(&p->lock);
   return 0;
 }
+
+uint64
+sys_sigalarm(void)
+{
+  int alarm_ticks;
+  argint(0, &alarm_ticks);
+
+  uint64 alarm_handler;
+  argaddr(1, &alarm_handler);
+
+  struct proc *p = myproc();
+  acquire(&p->lock);
+  p->alarm_ticks = alarm_ticks;
+  p->alarm_handler = alarm_handler;
+
+  if(alarm_ticks > 0){
+    p->alarm_ticks_left = alarm_ticks;
+  } else {
+    p->alarm_ticks_left = 0;
+    p->alarm_active = 0;
+  }
+  release(&p->lock);
+  return 0;
+}
+
+uint64
+sys_sigreturn(void)
+{
+  struct proc *p = myproc();
+  memmove(p->trapframe, &p->alarm_trapframe, sizeof(struct trapframe));
+  
+  acquire(&p->lock);
+  p->alarm_active = 0;
+  release(&p->lock);
+
+  return p->trapframe->a0;
+}
