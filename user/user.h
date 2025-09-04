@@ -25,6 +25,7 @@ int uptime(void);
 int trace(int);
 int sigalarm(int ticks, void (*handler)());
 int sigreturn(void);
+long freemem(void);
 
 // ulib.c
 int stat(const char*, struct stat*);

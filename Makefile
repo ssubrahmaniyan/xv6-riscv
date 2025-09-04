@@ -145,6 +145,10 @@ UPROGS=\
 	$U/_PingPong\
 	$U/_Mycat\
 	$U/_alarmtest\
+	$U/_Find\
+	$U/_Freemem\
+	$U/_Xargs\
+	$U/_Uptime\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

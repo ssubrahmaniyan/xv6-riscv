@@ -150,3 +150,9 @@ sys_sigreturn(void)
 
   return p->trapframe->a0;
 }
+
+uint64
+sys_freemem(void)
+{
+  return freemem();
+}
