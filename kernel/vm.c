@@ -15,6 +15,9 @@ extern char etext[];  // kernel.ld sets this to end of kernel code.
 
 extern char trampoline[]; // trampoline.S
 
+extern struct spinlock reflock;
+
+extern uint64 ref_counts[];
 // Make a direct-map page table for the kernel.
 pagetable_t
 kvmmake(void)
@@ -191,6 +194,9 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
     if(PTE_FLAGS(*pte) == PTE_V)
       panic("uvmunmap: not a leaf");
     if(do_free){
+      acquire(&reflock);
+      --ref_counts[(uint64)PTE2PA(*pte)/PGSIZE];
+      release(&reflock);
       uint64 pa = PTE2PA(*pte);
       kfree((void*)pa);
     }
@@ -315,7 +321,6 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
@@ -324,12 +329,40 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
       panic("uvmcopy: page not present");
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
-      goto err;
+
+    // do not make a new page for child, just give it a reference
+    if((flags & PTE_U) == 0){// kernel pages, just copy and maintain reference
+      // initially i thought these need not hold reference counts 
+      // but there could be multiple free problems
+      // if one process forks another and does not increment the ref count 
+      // when the child exits, it will clean the kernel part and move on 
+      // this would lead to corrupted values
+      if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0)
+        goto err;
+      acquire(&reflock);
+      ref_counts[(uint64)pa/PGSIZE]++;
+      release(&reflock);
+      continue;
+    } else if((flags & PTE_W) == 0){// non writable pages, just remap
+      if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0)
+        goto err;
+      acquire(&reflock);
+      ref_counts[(uint64)pa/PGSIZE]++;
+      release(&reflock);
+      continue;
+    } else {// writable user space pages, must be COW enabled
+      // the pages must have write perms removed and tagged COW 
+      flags &= ~PTE_W;
+      flags |= PTE_COW;
+      // map for the child 
+      if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0)
+        goto err;
+      // proceed only if child is successfully mapped COW
+      acquire(&reflock);
+      ref_counts[(uint64)pa/PGSIZE]++;
+      release(&reflock);
+      // update parent page table entry 
+      *pte = PA2PTE(pa) | flags; // clear the old flags and set new ones
     }
   }
   return 0;
@@ -360,15 +393,40 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 {
   uint64 n, va0, pa0;
   pte_t *pte;
+  char *mem;
+  uint flags, new_flags; 
+  uint64 refcount;
 
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
     if(va0 >= MAXVA)
       return -1;
     pte = walk(pagetable, va0, 0);
-    if(pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0 ||
-       (*pte & PTE_W) == 0)
-      return -1;
+    if(pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0)
+      return -1; // removed return when write is not enabled 
+    if((*pte & PTE_COW) != 0){// recognise and handle COW page 
+      // allocate a new page to store the contents of the target COW page 
+      pa0 = PTE2PA(*pte); // preserve original physical address
+      if((mem = kalloc()) == 0)
+        return -1;
+      memmove((void *)mem, (void *)pa0, PGSIZE); // copy the contents to a new page 
+      flags = PTE_FLAGS(*pte); // extract the flags of the COW page
+      // new page must be installed with PTE_W set and PTE_COW cleared
+      new_flags = flags;
+      new_flags &= ~PTE_COW;
+      new_flags |= PTE_W;
+      // call mappages to map the new physical page
+      // invalidate previous entry to prevent panic on remap 
+      *pte = *pte & ~PTE_V;
+      if(mappages(pagetable, va0, PGSIZE, (uint64)mem, new_flags) != 0)
+        return -1;
+      // original page refcount must be decremented
+      sfence_vma();
+      acquire(&reflock);
+      refcount = --ref_counts[(uint64)pa0/PGSIZE];
+      release(&reflock);
+      if(refcount == 0)kfree((void *)pa0);
+    } else if((*pte & PTE_W) == 0) return -1; // not COW and not writable
     pa0 = PTE2PA(*pte);
     n = PGSIZE - (dstva - va0);
     if(n > len)

@@ -14,6 +14,11 @@ void freerange(void *pa_start, void *pa_end);
 extern char end[]; // first address after kernel.
                    // defined by kernel.ld.
 
+uint64 ref_counts[PHYSTOP/PGSIZE]; // to hold the reference counts to each of the pages
+// the reference counts are initialised to zero because of the global array
+
+struct spinlock reflock;
+
 struct run {
   struct run *next;
 };
@@ -27,6 +32,7 @@ void
 kinit()
 {
   initlock(&kmem.lock, "kmem");
+  initlock(&reflock, "reflock");
   freerange(end, (void*)PHYSTOP);
 }
 
@@ -47,10 +53,18 @@ void
 kfree(void *pa)
 {
   struct run *r;
+  uint64 refcount;
 
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
-
+  
+  // check if there are no references to this physical memory page
+  acquire(&reflock);
+  refcount = ref_counts[(uint64)pa/PGSIZE];
+  release(&reflock);
+  
+  // free the page when there are no references
+  if(refcount == 0){
   // Fill with junk to catch dangling refs.
   memset(pa, 1, PGSIZE);
 
@@ -60,6 +74,7 @@ kfree(void *pa)
   r->next = kmem.freelist;
   kmem.freelist = r;
   release(&kmem.lock);
+  }
 }
 
 // Allocate one 4096-byte page of physical memory.
@@ -78,5 +93,12 @@ kalloc(void)
 
   if(r)
     memset((char*)r, 5, PGSIZE); // fill with junk
+  
+  // initialise the ref_count for the page to 1 if valid
+  if(r){
+    acquire(&reflock);
+    ref_counts[(uint64)r/PGSIZE] = 1;
+    release(&reflock);
+  }
   return (void*)r;
 }

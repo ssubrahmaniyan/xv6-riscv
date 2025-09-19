@@ -16,6 +16,9 @@ void kernelvec();
 
 extern int devintr();
 
+extern struct spinlock reflock;
+extern uint64 ref_counts[];
+
 void
 trapinit(void)
 {
@@ -37,6 +40,12 @@ void
 usertrap(void)
 {
   int which_dev = 0;
+
+  uint64 va, pa;
+  pte_t *pte;
+  char *mem;
+  uint flags;
+  uint64 refcount;
 
   if((r_sstatus() & SSTATUS_SPP) != 0)
     panic("usertrap: not from user mode");
@@ -67,7 +76,49 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
+  } else if(r_scause() == 15){ // write page fault
+    // check if fault was COW page 
+    va = r_stval(); // virtual address that caused page fault  
+    va = PGROUNDDOWN(va); // find page of the corresponding page
+    pte = walk(p->pagetable, va, 0); // find pte for faulting va 
+    pa = PTE2PA(*pte); // save physical address of original page
+    if((*pte & PTE_COW) == 0){// write fault on non cow page 
+      printf("write fault on non cow page\n");
+      goto err;
+    } else if((*pte & PTE_V) == 0){
+      printf("write fault on invalid pte entry\n");
+      goto err;
+    } else if((r_sstatus() == 0) && ((*pte & PTE_U) == 0) == 0){
+      printf("write fault with invalid permissions\n");
+      goto err;
+    } else {// fault on COW page
+      // allocate a new page
+      if((mem = kalloc()) == 0){
+        printf("write fault and kalloc failed\n");
+        goto err;
+      }
+      // copy the page on successful allocation
+      memmove((void *)mem, (void *)pa, PGSIZE);
+      // capture old flags
+      flags = PTE_FLAGS(*pte);
+      // set updated flags to have COW removed and W set
+      flags &= ~PTE_COW;
+      flags |= PTE_W;
+      *pte = *pte & ~PTE_V;
+      if(mappages(p->pagetable, va, PGSIZE, (uint64)mem, flags) != 0){
+        printf("write fault and mapping failed\n");
+        goto err;
+      }
+      sfence_vma();
+
+      acquire(&reflock);
+      refcount = --ref_counts[(uint64)pa/PGSIZE];
+      release(&reflock);
+      if(refcount == 0)kfree((void*)pa);
+    }
+
   } else {
+  err:
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());
     setkilled(p);
