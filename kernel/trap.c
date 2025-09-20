@@ -114,9 +114,6 @@ usertrap(void)
       }
       sfence_vma();
 
-      acquire(&reflock);
-      --ref_counts[(uint64)pa/PGSIZE];
-      release(&reflock);
       kfree((void*)pa);
     }
 

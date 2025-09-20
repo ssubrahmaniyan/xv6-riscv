@@ -10,8 +10,6 @@
 
 #define PIPESIZE 512
 
-extern uint64 ref_counts[];
-extern struct spinlock reflock;
 
 struct pipe {
   struct spinlock lock;
@@ -49,12 +47,9 @@ pipealloc(struct file **f0, struct file **f1)
   return 0;
 
  bad:
-  if(pi){
-    acquire(&reflock);
-    --ref_counts[(uint64)pi/PGSIZE];
-    release(&reflock);
+  if(pi)
     kfree((char*)pi);
-  }
+  
   if(*f0)
     fileclose(*f0);
   if(*f1)
@@ -75,9 +70,6 @@ pipeclose(struct pipe *pi, int writable)
   }
   if(pi->readopen == 0 && pi->writeopen == 0){
     release(&pi->lock);
-    acquire(&reflock);
-    --ref_counts[(uint64)pi/PGSIZE];
-    release(&reflock);
     kfree((char*)pi);
   } else
     release(&pi->lock);

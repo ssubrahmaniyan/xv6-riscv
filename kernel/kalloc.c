@@ -42,7 +42,12 @@ freerange(void *pa_start, void *pa_end)
   char *p;
   p = (char*)PGROUNDUP((uint64)pa_start);
   for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE)
+  { 
+    acquire(&reflock);
+    ref_counts[(uint64)p/PGSIZE]=1;
+    release(&reflock);
     kfree(p);
+  }
 }
 
 // Free the page of physical memory pointed at by pa,
@@ -60,7 +65,7 @@ kfree(void *pa)
   
   // check if there are no references to this physical memory page
   acquire(&reflock);
-  refcount = ref_counts[(uint64)pa/PGSIZE];
+  refcount = --ref_counts[(uint64)pa/PGSIZE];
   release(&reflock);
   
   // free the page when there are no references

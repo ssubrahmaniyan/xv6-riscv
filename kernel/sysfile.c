@@ -467,21 +467,12 @@ sys_exec(void)
   int ret = exec(path, argv);
 
   for(i = 0; i < NELEM(argv) && argv[i] != 0; i++)
-  {
-    acquire(&reflock);
-    --ref_counts[(uint64)argv[i]/PGSIZE];
-    release(&reflock);
     kfree(argv[i]);
-  }
   return ret;
 
  bad:
-  for(i = 0; i < NELEM(argv) && argv[i] != 0; i++){
-    acquire(&reflock);
-    --ref_counts[(uint64)argv[i]/PGSIZE];
-    release(&reflock);
+  for(i = 0; i < NELEM(argv) && argv[i] != 0; i++)
     kfree(argv[i]);
-  }
   return -1;
 }
 

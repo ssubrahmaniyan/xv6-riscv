@@ -194,9 +194,6 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
     if(PTE_FLAGS(*pte) == PTE_V)
       panic("uvmunmap: not a leaf");
     if(do_free){
-      acquire(&reflock);
-      --ref_counts[(uint64)PTE2PA(*pte)/PGSIZE];
-      release(&reflock);
       uint64 pa = PTE2PA(*pte);
       kfree((void*)pa);
     }
@@ -253,9 +250,6 @@ uvmalloc(pagetable_t pagetable, uint64 oldsz, uint64 newsz, int xperm)
     }
     memset(mem, 0, PGSIZE);
     if(mappages(pagetable, a, PGSIZE, (uint64)mem, PTE_R|PTE_U|xperm) != 0){
-      acquire(&reflock);
-      --ref_counts[(uint64)mem/PGSIZE];
-      release(&reflock);
       kfree(mem);
       uvmdealloc(pagetable, a, oldsz);
       return 0;
@@ -299,9 +293,6 @@ freewalk(pagetable_t pagetable)
       panic("freewalk: leaf");
     }
   }
-  acquire(&reflock);
-  --ref_counts[(uint64)pagetable/PGSIZE];
-  release(&reflock);
   kfree((void*)pagetable);
 }
 
@@ -427,9 +418,6 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
         return -1;
       // original page refcount must be decremented
       sfence_vma();
-      acquire(&reflock);
-      --ref_counts[(uint64)pa0/PGSIZE];
-      release(&reflock);
       kfree((void *)pa0);
     } else if((*pte & PTE_W) == 0) return -1; // not COW and not writable
     pa0 = PTE2PA(*pte);
