@@ -5,6 +5,7 @@
 #include "riscv.h"
 #include "defs.h"
 #include "fs.h"
+#include "spinlock.h"
 
 /*
  * the kernel's page table.
@@ -15,9 +16,12 @@ extern char etext[];  // kernel.ld sets this to end of kernel code.
 
 extern char trampoline[]; // trampoline.S
 
-extern struct spinlock reflock;
+extern struct {
+  struct spinlock lock;
+  struct run *freelist;
+  uint64 ref_counts[PHYSTOP/PGSIZE]; // to hold the reference counts to each of the pages
+} kmem;
 
-extern uint64 ref_counts[];
 // Make a direct-map page table for the kernel.
 pagetable_t
 kvmmake(void)
@@ -336,16 +340,16 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
       // this would lead to corrupted values
       if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0)
         goto err;
-      acquire(&reflock);
-      ref_counts[(uint64)pa/PGSIZE]++;
-      release(&reflock);
+      acquire(&kmem.lock);
+      kmem.ref_counts[(uint64)pa/PGSIZE]++;
+      release(&kmem.lock);
       continue;
     } else if((flags & PTE_W) == 0){// non writable pages, just remap
       if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0)
         goto err;
-      acquire(&reflock);
-      ref_counts[(uint64)pa/PGSIZE]++;
-      release(&reflock);
+      acquire(&kmem.lock);
+      kmem.ref_counts[(uint64)pa/PGSIZE]++;
+      release(&kmem.lock);
       continue;
     } else {// writable user space pages, must be COW enabled
       // the pages must have write perms removed and tagged COW 
@@ -355,9 +359,9 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
       if(mappages(new, i, PGSIZE, (uint64)pa, flags) != 0)
         goto err;
       // proceed only if child is successfully mapped COW
-      acquire(&reflock);
-      ref_counts[(uint64)pa/PGSIZE]++;
-      release(&reflock);
+      acquire(&kmem.lock);
+      kmem.ref_counts[(uint64)pa/PGSIZE]++;
+      release(&kmem.lock);
       // update parent page table entry 
       *pte = PA2PTE(pa) | flags; // clear the old flags and set new ones
     }

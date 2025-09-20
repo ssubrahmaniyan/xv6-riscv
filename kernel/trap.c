@@ -16,8 +16,11 @@ void kernelvec();
 
 extern int devintr();
 
-extern struct spinlock reflock;
-extern uint64 ref_counts[];
+extern struct {
+  struct spinlock lock;
+  struct run *freelist;
+  uint64 refcounts[PHYSTOP/PGSIZE]; // to hold the reference counts to each of the pages
+} kmem;
 
 void
 trapinit(void)
