@@ -45,7 +45,6 @@ usertrap(void)
   pte_t *pte;
   char *mem;
   uint flags;
-  uint64 refcount;
 
   if((r_sstatus() & SSTATUS_SPP) != 0)
     panic("usertrap: not from user mode");
@@ -80,6 +79,10 @@ usertrap(void)
     // check if fault was COW page 
     va = r_stval(); // virtual address that caused page fault  
     va = PGROUNDDOWN(va); // find page of the corresponding page
+    if(va >= MAXVA){
+      setkilled(p);
+      exit(-1);
+    } 
     pte = walk(p->pagetable, va, 0); // find pte for faulting va 
     pa = PTE2PA(*pte); // save physical address of original page
     if((*pte & PTE_COW) == 0){// write fault on non cow page 
@@ -112,9 +115,9 @@ usertrap(void)
       sfence_vma();
 
       acquire(&reflock);
-      refcount = --ref_counts[(uint64)pa/PGSIZE];
+      --ref_counts[(uint64)pa/PGSIZE];
       release(&reflock);
-      if(refcount == 0)kfree((void*)pa);
+      kfree((void*)pa);
     }
 
   } else {

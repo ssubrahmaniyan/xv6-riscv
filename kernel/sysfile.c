@@ -16,6 +16,9 @@
 #include "file.h"
 #include "fcntl.h"
 
+extern uint64 ref_counts[];
+extern struct spinlock reflock;
+
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
 static int
@@ -464,13 +467,21 @@ sys_exec(void)
   int ret = exec(path, argv);
 
   for(i = 0; i < NELEM(argv) && argv[i] != 0; i++)
+  {
+    acquire(&reflock);
+    --ref_counts[(uint64)argv[i]/PGSIZE];
+    release(&reflock);
     kfree(argv[i]);
-
+  }
   return ret;
 
  bad:
-  for(i = 0; i < NELEM(argv) && argv[i] != 0; i++)
+  for(i = 0; i < NELEM(argv) && argv[i] != 0; i++){
+    acquire(&reflock);
+    --ref_counts[(uint64)argv[i]/PGSIZE];
+    release(&reflock);
     kfree(argv[i]);
+  }
   return -1;
 }
 

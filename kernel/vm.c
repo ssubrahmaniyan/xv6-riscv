@@ -253,6 +253,9 @@ uvmalloc(pagetable_t pagetable, uint64 oldsz, uint64 newsz, int xperm)
     }
     memset(mem, 0, PGSIZE);
     if(mappages(pagetable, a, PGSIZE, (uint64)mem, PTE_R|PTE_U|xperm) != 0){
+      acquire(&reflock);
+      --ref_counts[(uint64)mem/PGSIZE];
+      release(&reflock);
       kfree(mem);
       uvmdealloc(pagetable, a, oldsz);
       return 0;
@@ -296,6 +299,9 @@ freewalk(pagetable_t pagetable)
       panic("freewalk: leaf");
     }
   }
+  acquire(&reflock);
+  --ref_counts[(uint64)pagetable/PGSIZE];
+  release(&reflock);
   kfree((void*)pagetable);
 }
 
@@ -395,7 +401,6 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
   pte_t *pte;
   char *mem;
   uint flags, new_flags; 
-  uint64 refcount;
 
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
@@ -423,9 +428,9 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
       // original page refcount must be decremented
       sfence_vma();
       acquire(&reflock);
-      refcount = --ref_counts[(uint64)pa0/PGSIZE];
+      --ref_counts[(uint64)pa0/PGSIZE];
       release(&reflock);
-      if(refcount == 0)kfree((void *)pa0);
+      kfree((void *)pa0);
     } else if((*pte & PTE_W) == 0) return -1; // not COW and not writable
     pa0 = PTE2PA(*pte);
     n = PGSIZE - (dstva - va0);
