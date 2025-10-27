@@ -645,13 +645,11 @@ lazy_mmap(pagetable_t pagetable, uint64 va, int read)
 
   va = PGROUNDDOWN(va);
 
-  // If the page is already mapped in this pagetable -> nothing to remap.
   pte_t *existing_pte = walk(pagetable, va, 0);
   if(existing_pte && (*existing_pte & PTE_V)){
     return PTE2PA(*existing_pte);
   }
 
-  // permission checks
   if(read){
     if(!(v->prot & PROT_READ)) return 0;
   } else {
@@ -662,28 +660,21 @@ lazy_mmap(pagetable_t pagetable, uint64 va, int read)
   if(v->prot & PROT_READ)  perm |= PTE_R;
   if(v->prot & PROT_WRITE) perm |= PTE_W;
 
-  // --- MAP_SHARED path ---
   if((v->flags & MAP_SHARED) && v->file){
     uint64 off = v->offset + (va - v->start);
 
-    // Check registry for existing shared page under the global lock.
     acquire(&shared_tab.lock);
     struct shared_entry *e = shared_lookup(v->file->ip, off);
     if(e){
-      // bump refcount under same lock, then release
       e->refcnt++;
       release(&shared_tab.lock);
 
-      // Another thread/process might have mapped the page between our earlier PTE check
-      // and now; re-check PTE to be safe and avoid double mapping in this pagetable.
       existing_pte = walk(pagetable, va, 0);
       if(existing_pte && (*existing_pte & PTE_V)){
-        // We incremented the registry refcount; drop the extra ref we just added.
         shared_decref(v->file->ip, off);
         return PTE2PA(*existing_pte);
       }
 
-      // Map the shared physical page into this pagetable.
       if(mappages(pagetable, va, PGSIZE, (uint64)e->pa, perm) != 0){
         // mapping failed -> undo registry refcount
         shared_decref(v->file->ip, off);
@@ -693,7 +684,6 @@ lazy_mmap(pagetable_t pagetable, uint64 va, int read)
     }
     release(&shared_tab.lock);
 
-    // Not found in registry: allocate, read from file, create registry entry, map.
     char *mem = kalloc();
     if(!mem) return 0;
     memset(mem, 0, PGSIZE);
@@ -705,17 +695,14 @@ lazy_mmap(pagetable_t pagetable, uint64 va, int read)
       return 0;
     }
 
-    // create entry (will set refcnt=1)
     struct shared_entry *newe = shared_get_or_create(v->file->ip, off, (void*)mem);
     if(!newe){
       kfree(mem);
       return 0;
     }
 
-    // double-check existing mapping again (race window)
     existing_pte = walk(pagetable, va, 0);
     if(existing_pte && (*existing_pte & PTE_V)){
-      // Someone mapped it concurrently: undo our registry refcount for this mapping
       shared_decref(v->file->ip, off);
       return PTE2PA(*existing_pte);
     }
@@ -727,7 +714,6 @@ lazy_mmap(pagetable_t pagetable, uint64 va, int read)
     return (uint64)mem;
   }
 
-  // --- MAP_PRIVATE or anonymous: previous behaviour (no registry) ---
   char *mem = kalloc();
   if(!mem) return 0;
   memset(mem, 0, PGSIZE);
@@ -742,7 +728,6 @@ lazy_mmap(pagetable_t pagetable, uint64 va, int read)
     }
   }
 
-  // final guard: another thread might have mapped the page while we allocated; if so free mem and return existing mapping
   existing_pte = walk(pagetable, va, 0);
   if(existing_pte && (*existing_pte & PTE_V)){
     kfree(mem);
