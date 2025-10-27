@@ -604,7 +604,7 @@ sys_munmap(void)
     printf("writing back in munmap due to shared\n");
     struct file *f = v->file;
 
-    for(uint64 a = PGROUNDDOWN(unmap_start); a < unmap_end; a += PGSIZE){
+    for(uint64 a = PGROUNDDOWN(unmap_start); a < PGROUNDDOWN(unmap_end); a += PGSIZE){
       pte_t *pte = walk(p->pagetable, a, 0);
       if(pte && (*pte & PTE_V)){
         uint64 pa = PTE2PA(*pte);
@@ -648,10 +648,11 @@ sys_munmap(void)
     v->valid = 0;
     v->len = 0;
   } else if(v->start == unmap_start && unmap_end < v->end){
+    v->offset += (unmap_end - unmap_start);
     v->start = unmap_end;
     v->len = v->end - v->start;
   } else if(v->end == unmap_end && unmap_start > v->start){
-    v->end = unmap_end;
+    v->end = unmap_start;
     v->len = v->end - v->start;
   }
 

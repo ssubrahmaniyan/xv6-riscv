@@ -283,7 +283,35 @@ kfork(void)
     return -1;
   }
   np->sz = p->sz;
+  np->cur_vma_start = p->cur_vma_start;
 
+  for(int i = 0; i < NVMA; i++){
+    if(p->vma[i].valid){
+      struct vma_t *pv = 0;
+      struct vma_t *npv = 0;
+      pv = &p->vma[i];
+
+      for(int j = 0; j < NVMA; j++){
+        if(np->vma[j].valid == 0){
+          npv = &np->vma[j];
+          break;
+        }
+      }
+
+      if(npv){
+        npv->valid = 1;
+        npv->start = pv->start;
+        npv->end = pv->end;
+        npv->len = pv->len;
+        npv->prot = pv->prot;
+        npv->flags = pv->flags;
+        npv->fd = pv->fd;
+        npv->file = pv->file;
+        if(npv->file)
+          filedup(npv->file);
+      }
+    }
+  }
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
 

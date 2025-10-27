@@ -302,8 +302,20 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   uint64 pa, i;
   uint flags;
   char *mem;
+  
+  // struct proc *p = myproc();
 
   for(i = 0; i < sz; i += PGSIZE){
+    //
+    // int in_vma = 0;
+    // for(int j = 0; j < NVMA; j++){
+    //   if(p->vma[j].valid && (i >= p->vma[j].start) && (i < p->vma[j].end)){
+    //     in_vma = 1;
+    //     break;
+    //   }
+    // }
+    // if(in_vma)
+    //   continue;
     if((pte = walk(old, i, 0)) == 0)
       continue;   // page table entry hasn't been allocated
     if((*pte & PTE_V) == 0)
@@ -456,7 +468,7 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
 {
   uint64 mem;
   struct proc *p = myproc();
-
+  printf("vmfaulted %lx %lx\n", va, p->cur_vma_start); 
   if(va >= MMAPBASE && va <= p->cur_vma_start){
     // address inside the VMA area of the process 
     return lazy_mmap(pagetable, va, read);
@@ -480,10 +492,12 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
 
 uint64 lazy_mmap(pagetable_t pagetable, uint64 va, int read){
   // find the VMA in which the mapping exists
+  printf("lazymmap start\n");
   struct vma_t *v = 0;
   struct proc *p = myproc();    
   for(int i = 0; i < NVMA; i++){
     if(p->vma[i].valid && p->vma[i].start <= va && va < p->vma[i].end){
+      printf("lazymmap found vma start:%lx end:%lx\n", p->vma[i].start, p->vma[i].end);
       v = &p->vma[i];
       break;
     }
