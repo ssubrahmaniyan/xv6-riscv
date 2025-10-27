@@ -504,9 +504,6 @@ sys_pipe(void)
   return 0;
 }
 
-void *mmap(void *addr, size_t len, int prot, int flags,
-           int fd, off_t offset);
-
 uint64
 sys_mmap(void)
 {
@@ -625,18 +622,19 @@ sys_munmap(void)
         end_op();
       }
     }
-    // begin_op();
-    // ilock(f->ip);
-    // writei(f->ip, 1, v->start, v->offset, len);
-    // iunlock(f->ip);
-    // end_op();
   }
 
   pte_t *pte;
   for(uint64 i = unmap_start; i <= unmap_end; i += PGSIZE){
     pte = walk(p->pagetable, i, 0);
     if(pte && (*pte & PTE_V)){
+      if((v->flags & MAP_SHARED) && v->file){
+        uint64 file_off = v->offset + (i - v->start);
+        shared_decref(v->file->ip, file_off);
+        uvmunmap(p->pagetable, i, 1, 0);
+      } else {
       uvmunmap(p->pagetable, i, 1, 1);
+      }
     }
   }
 

@@ -13,3 +13,4 @@
 #define MAXPATH      128   // maximum file path name
 #define USERSTACK    1     // user stack pages
 #define NVMA         16    // max number of VMA entries per process  
+#define SHASH        64    // for shared hash tables

@@ -488,59 +488,59 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   }
   return mem;
 }
-
-uint64 lazy_mmap(pagetable_t pagetable, uint64 va, int read){
-  // find the VMA in which the mapping exists
-  struct vma_t *v = 0;
-  struct proc *p = myproc();    
-  for(int i = 0; i < NVMA; i++){
-    if(p->vma[i].valid && p->vma[i].start <= va && va < p->vma[i].end){
-      v = &p->vma[i];
-      break;
-    }
-  }
-
-  if(v == 0){
-    printf("no vma slot found\n");
-    return 0;
-  }
-
-  if(read){
-    if(!(v->prot & PROT_READ))
-      return 0;
-  } else {
-    if(!(v->prot & PROT_WRITE))
-      return 0;
-  }
-
-  char *mem = kalloc();
-  if(mem == 0){
-    return 0;
-  }
-  memset(mem, 0, PGSIZE);
-  
-  if (v->file) {
-    uint64 off = v->offset + (va - v->start);
-    ilock(v->file->ip);
-    int n = readi(v->file->ip, 0, (uint64)mem, off, PGSIZE);
-    iunlock(v->file->ip);
-    // n may be < PGSIZE, rest already zeroed
-    if (n < 0) {
-      return 0;
-    }
-  }
-
-  int perm = PTE_V | PTE_U;
-  if(v->prot & PROT_READ) perm |= PTE_R;
-  if(v->prot & PROT_WRITE) perm |= PTE_W;
-
-  if(mappages(pagetable, PGROUNDDOWN(va), PGSIZE, (uint64)mem, perm) != 0){
-    kfree((void*)mem);
-    return 0;
-  }
-
-  return (uint64)mem;
-}
+//
+// uint64 lazy_mmap(pagetable_t pagetable, uint64 va, int read){
+//   // find the VMA in which the mapping exists
+//   struct vma_t *v = 0;
+//   struct proc *p = myproc();    
+//   for(int i = 0; i < NVMA; i++){
+//     if(p->vma[i].valid && p->vma[i].start <= va && va < p->vma[i].end){
+//       v = &p->vma[i];
+//       break;
+//     }
+//   }
+//
+//   if(v == 0){
+//     printf("no vma slot found\n");
+//     return 0;
+//   }
+//
+//   if(read){
+//     if(!(v->prot & PROT_READ))
+//       return 0;
+//   } else {
+//     if(!(v->prot & PROT_WRITE))
+//       return 0;
+//   }
+//
+//   char *mem = kalloc();
+//   if(mem == 0){
+//     return 0;
+//   }
+//   memset(mem, 0, PGSIZE);
+//
+//   if (v->file) {
+//     uint64 off = v->offset + (va - v->start);
+//     ilock(v->file->ip);
+//     int n = readi(v->file->ip, 0, (uint64)mem, off, PGSIZE);
+//     iunlock(v->file->ip);
+//     // n may be < PGSIZE, rest already zeroed
+//     if (n < 0) {
+//       return 0;
+//     }
+//   }
+//
+//   int perm = PTE_V | PTE_U;
+//   if(v->prot & PROT_READ) perm |= PTE_R;
+//   if(v->prot & PROT_WRITE) perm |= PTE_W;
+//
+//   if(mappages(pagetable, PGROUNDDOWN(va), PGSIZE, (uint64)mem, perm) != 0){
+//     kfree((void*)mem);
+//     return 0;
+//   }
+//
+//   return (uint64)mem;
+// }
 int
 ismapped(pagetable_t pagetable, uint64 va)
 {
@@ -553,3 +553,214 @@ ismapped(pagetable_t pagetable, uint64 va)
   }
   return 0;
 }
+
+// --- Shared Page Registry ---
+struct shared_entry {
+  struct inode *ip;
+  uint64 file_off;
+  void *pa;
+  int refcnt;
+  struct shared_entry *next;
+};
+
+#define SHASH 64
+struct {
+  struct spinlock lock;
+  struct shared_entry *buckets[SHASH];
+} shared_tab;
+
+static uint64
+shared_hash(struct inode *ip, uint64 off){
+  return ((uint64)ip ^ off) % SHASH;
+}
+
+static struct shared_entry *
+shared_lookup(struct inode *ip, uint64 off){
+  uint64 h = shared_hash(ip, off);
+  struct shared_entry *e = shared_tab.buckets[h];
+  while(e){
+    if(e->ip == ip && e->file_off == off)
+      return e;
+    e = e->next;
+  }
+  return 0;
+}
+
+struct shared_entry *
+shared_get_or_create(struct inode *ip, uint64 off, void *pa){
+  uint64 h = shared_hash(ip, off);
+  acquire(&shared_tab.lock);
+  struct shared_entry *e = shared_lookup(ip, off);
+  if(e){
+    e->refcnt++;
+    release(&shared_tab.lock);
+    return e;
+  }
+  e = kalloc();
+  if(!e){ release(&shared_tab.lock); return 0; }
+  e->ip = ip;
+  e->file_off = off;
+  e->pa = pa;
+  e->refcnt = 1;
+  e->next = shared_tab.buckets[h];
+  shared_tab.buckets[h] = e;
+  release(&shared_tab.lock);
+  return e;
+}
+
+void
+shared_decref(struct inode *ip, uint64 off){
+  uint64 h = shared_hash(ip, off);
+  acquire(&shared_tab.lock);
+  struct shared_entry **pp = &shared_tab.buckets[h];
+  while(*pp){
+    struct shared_entry *e = *pp;
+    if(e->ip == ip && e->file_off == off){
+      e->refcnt--;
+      if(e->refcnt == 0){
+        *pp = e->next;
+        kfree(e->pa);
+        kfree(e);
+      }
+      break;
+    }
+    pp = &(*pp)->next;
+  }
+  release(&shared_tab.lock);
+}
+
+uint64
+lazy_mmap(pagetable_t pagetable, uint64 va, int read)
+{
+  struct proc *p = myproc();
+  struct vma_t *v = 0;
+
+  for(int i = 0; i < NVMA; i++){
+    if(p->vma[i].valid && p->vma[i].start <= va && va < p->vma[i].end){
+      v = &p->vma[i];
+      break;
+    }
+  }
+  if(!v) return 0;
+
+  va = PGROUNDDOWN(va);
+
+  // If the page is already mapped in this pagetable -> nothing to remap.
+  pte_t *existing_pte = walk(pagetable, va, 0);
+  if(existing_pte && (*existing_pte & PTE_V)){
+    return PTE2PA(*existing_pte);
+  }
+
+  // permission checks
+  if(read){
+    if(!(v->prot & PROT_READ)) return 0;
+  } else {
+    if(!(v->prot & PROT_WRITE)) return 0;
+  }
+
+  int perm = PTE_V | PTE_U;
+  if(v->prot & PROT_READ)  perm |= PTE_R;
+  if(v->prot & PROT_WRITE) perm |= PTE_W;
+
+  // --- MAP_SHARED path ---
+  if((v->flags & MAP_SHARED) && v->file){
+    uint64 off = v->offset + (va - v->start);
+
+    // Check registry for existing shared page under the global lock.
+    acquire(&shared_tab.lock);
+    struct shared_entry *e = shared_lookup(v->file->ip, off);
+    if(e){
+      // bump refcount under same lock, then release
+      e->refcnt++;
+      release(&shared_tab.lock);
+
+      // Another thread/process might have mapped the page between our earlier PTE check
+      // and now; re-check PTE to be safe and avoid double mapping in this pagetable.
+      existing_pte = walk(pagetable, va, 0);
+      if(existing_pte && (*existing_pte & PTE_V)){
+        // We incremented the registry refcount; drop the extra ref we just added.
+        shared_decref(v->file->ip, off);
+        return PTE2PA(*existing_pte);
+      }
+
+      // Map the shared physical page into this pagetable.
+      if(mappages(pagetable, va, PGSIZE, (uint64)e->pa, perm) != 0){
+        // mapping failed -> undo registry refcount
+        shared_decref(v->file->ip, off);
+        return 0;
+      }
+      return (uint64)e->pa;
+    }
+    release(&shared_tab.lock);
+
+    // Not found in registry: allocate, read from file, create registry entry, map.
+    char *mem = kalloc();
+    if(!mem) return 0;
+    memset(mem, 0, PGSIZE);
+    ilock(v->file->ip);
+    int n = readi(v->file->ip, 0, (uint64)mem, off, PGSIZE);
+    iunlock(v->file->ip);
+    if(n < 0){
+      kfree(mem);
+      return 0;
+    }
+
+    // create entry (will set refcnt=1)
+    struct shared_entry *newe = shared_get_or_create(v->file->ip, off, (void*)mem);
+    if(!newe){
+      kfree(mem);
+      return 0;
+    }
+
+    // double-check existing mapping again (race window)
+    existing_pte = walk(pagetable, va, 0);
+    if(existing_pte && (*existing_pte & PTE_V)){
+      // Someone mapped it concurrently: undo our registry refcount for this mapping
+      shared_decref(v->file->ip, off);
+      return PTE2PA(*existing_pte);
+    }
+
+    if(mappages(pagetable, va, PGSIZE, (uint64)mem, perm) != 0){
+      shared_decref(v->file->ip, off);
+      return 0;
+    }
+    return (uint64)mem;
+  }
+
+  // --- MAP_PRIVATE or anonymous: previous behaviour (no registry) ---
+  char *mem = kalloc();
+  if(!mem) return 0;
+  memset(mem, 0, PGSIZE);
+  if(v->file){
+    uint64 off = v->offset + (va - v->start);
+    ilock(v->file->ip);
+    int n = readi(v->file->ip, 0, (uint64)mem, off, PGSIZE);
+    iunlock(v->file->ip);
+    if(n < 0){
+      kfree(mem);
+      return 0;
+    }
+  }
+
+  // final guard: another thread might have mapped the page while we allocated; if so free mem and return existing mapping
+  existing_pte = walk(pagetable, va, 0);
+  if(existing_pte && (*existing_pte & PTE_V)){
+    kfree(mem);
+    return PTE2PA(*existing_pte);
+  }
+
+  if(mappages(pagetable, va, PGSIZE, (uint64)mem, perm) != 0){
+    kfree(mem);
+    return 0;
+  }
+  return (uint64)mem;
+}
+
+void
+init_shared_tab(void)
+{
+  initlock(&shared_tab.lock, "shared_tab");
+  for (int i = 0; i < SHASH; i++)
+    shared_tab.buckets[i] = 0;
+}
+

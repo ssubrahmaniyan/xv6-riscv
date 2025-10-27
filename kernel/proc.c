@@ -5,7 +5,10 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
-
+#include "fcntl.h"
+#include "sleeplock.h"
+#include "fs.h"
+#include "file.h"
 struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
@@ -400,8 +403,15 @@ kexit(int status)
     pte_t *pte;
     for(uint64 j = v->start; j <= v->end; j += PGSIZE){
       pte = walk(p->pagetable, j, 0);
-      if(pte && (*pte & PTE_V)){
-        uvmunmap(p->pagetable, j, 1, 1);
+      if(pte && (*pte & PTE_V)){ // separately handle mmap shared files
+        if((v->flags & MAP_SHARED) && v->file){
+          uint64 file_off = v->offset + (j - v->start);
+          struct file *f = v->file;
+          shared_decref(f->ip, file_off);
+          uvmunmap(p->pagetable, j, 1, 0);
+        } else {
+        uvmunmap(p->pagetable, i, 1, 1);
+        }  
       }
     }
   }

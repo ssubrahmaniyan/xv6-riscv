@@ -170,6 +170,10 @@ int             copyinstr(pagetable_t, char *, uint64, uint64);
 int             ismapped(pagetable_t, uint64);
 uint64          vmfault(pagetable_t, uint64, int);
 uint64          lazy_mmap(pagetable_t, uint64, int);
+// extra functions for shared mmap
+void init_shared_tab(void);
+void shared_decref(struct inode *ip, uint64 off);
+struct shared_entry *shared_get_or_create(struct inode *ip, uint64 off, void *pa);
 
 // plic.c
 void            plicinit(void);
