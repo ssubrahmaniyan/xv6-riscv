@@ -15,7 +15,7 @@
 #include "sleeplock.h"
 #include "file.h"
 #include "fcntl.h"
-
+#include "memlayout.h"
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
 static int
@@ -504,10 +504,69 @@ sys_pipe(void)
   return 0;
 }
 
+void *mmap(void *addr, size_t len, int prot, int flags,
+           int fd, off_t offset);
+
 uint64
 sys_mmap(void)
 {
-  return -1;
+  uint64 addr;
+  uint64 offset_temp;
+  int len, prot, flags, fd;
+
+  struct proc *p = myproc();
+  
+  argaddr(0, &addr);
+  argint(1, &len);
+  argint(2, &prot);
+  argint(3, &flags);
+  argint(4, &fd);
+  argaddr(5, &offset_temp);
+
+  uint64 offset = (uint64) offset_temp; 
+
+  if(len == 0 || (offset % PGSIZE) != 0)
+    return 0xffffffffffffffff;
+
+  struct file *f = p->ofile[fd]; // reference the open file 
+  
+  if(flags & MAP_SHARED){
+    if(!(f->writable) && (prot & PROT_WRITE)){
+      return 0xffffffffffffffff;
+    }       
+  }
+
+  uint64 cur_max = p->cur_vma_start;
+  uint64 start_addr = cur_max;
+  uint64 end_addr = PGROUNDUP(cur_max + len);
+  if(end_addr >= MMAPTOP)
+    return 0xffffffffffffffff;
+  struct vma_t *v = 0;
+  for(int i = 0; i < NVMA; i++){
+    if(p->vma[i].valid == 0){
+      v = &p->vma[i];
+      break;
+    }
+  }
+
+  if(v){
+    v->valid = 1;
+    v->start = start_addr;
+    v->end = end_addr;
+    v->len = end_addr - start_addr;
+    v->prot = prot;
+    v->flags = flags;
+    v->fd = fd;
+    v->file = p->ofile[fd];
+    if(v->file)
+      filedup(v->file);
+    p->cur_vma_start = end_addr;
+    v->offset = 0;
+  } else {
+    return 0xffffffffffffffff;
+  }
+
+  return start_addr;
 }
 
 uint64

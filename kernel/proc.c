@@ -125,6 +125,17 @@ found:
   p->pid = allocpid();
   p->state = USED;
 
+  for(int i = 0; i < NVMA; i++){
+    p->vma[i].valid = 0;
+    p->vma[i].start = 0;
+    p->vma[i].end = 0;
+    p->vma[i].len = 0;
+    p->vma[i].flags = 0;
+    p->vma[i].offset = 0;
+    p->vma[i].fd = 0;
+  }
+  p->cur_vma_start = MMAPBASE; // the address from where mmap may begin
+
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
     freeproc(p);

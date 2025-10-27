@@ -104,6 +104,7 @@ struct proc {
   int xstate;                  // Exit status to be returned to parent's wait
   int pid;                     // Process ID
   struct vma_t vma[NVMA];
+  uint64 cur_vma_start;          // the highest mapped location
   // wait_lock must be held when using this:
   struct proc *parent;         // Parent process
 
