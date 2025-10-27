@@ -362,7 +362,21 @@ kexit(int status)
   wakeup(p->parent);
   
   acquire(&p->lock);
-
+  
+  struct vma_t *v = 0;
+  for(int i = 0; i < NVMA; i++){
+    if(p->vma[i].valid == 0)
+      continue;
+    v = &p->vma[i];
+    v->valid = 0;
+    pte_t *pte;
+    for(uint64 j = v->start; j <= v->end; j += PGSIZE){
+      pte = walk(p->pagetable, j, 0);
+      if(pte && (*pte & PTE_V)){
+        uvmunmap(p->pagetable, j, 1, 1);
+      }
+    }
+  }
   p->xstate = status;
   p->state = ZOMBIE;
 
