@@ -588,7 +588,6 @@ sys_munmap(void)
   
   for(int i = 0; i < NVMA; i++){
     if(p->vma[i].valid && p->vma[i].start <= unmap_start && p->vma[i].end >= unmap_end){
-      printf("found vma for start:%lx, end:%lx, vma: start:%lx end:%lx\n", unmap_start, unmap_end, p->vma[i].start, p->vma[i].end);
       v = &p->vma[i];
       break;
     }
@@ -601,7 +600,6 @@ sys_munmap(void)
 
   // write the file back when shared 
   if((v->flags & MAP_SHARED) && (v->prot & PROT_WRITE) && v->file){
-    printf("writing back in munmap due to shared\n");
     struct file *f = v->file;
 
     for(uint64 a = PGROUNDDOWN(unmap_start); a < PGROUNDDOWN(unmap_end); a += PGSIZE){
@@ -626,7 +624,6 @@ sys_munmap(void)
         iunlock(f->ip);
         end_op();
       }
-      printf("write back in mmunmap successful\n");
     }
     // begin_op();
     // ilock(f->ip);

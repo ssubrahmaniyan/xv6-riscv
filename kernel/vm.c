@@ -468,7 +468,6 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
 {
   uint64 mem;
   struct proc *p = myproc();
-  printf("vmfaulted %lx %lx\n", va, p->cur_vma_start); 
   if(va >= MMAPBASE && va <= p->cur_vma_start){
     // address inside the VMA area of the process 
     return lazy_mmap(pagetable, va, read);
@@ -492,12 +491,10 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
 
 uint64 lazy_mmap(pagetable_t pagetable, uint64 va, int read){
   // find the VMA in which the mapping exists
-  printf("lazymmap start\n");
   struct vma_t *v = 0;
   struct proc *p = myproc();    
   for(int i = 0; i < NVMA; i++){
     if(p->vma[i].valid && p->vma[i].start <= va && va < p->vma[i].end){
-      printf("lazymmap found vma start:%lx end:%lx\n", p->vma[i].start, p->vma[i].end);
       v = &p->vma[i];
       break;
     }
@@ -518,7 +515,6 @@ uint64 lazy_mmap(pagetable_t pagetable, uint64 va, int read){
 
   char *mem = kalloc();
   if(mem == 0){
-    printf("lazymmap kalloc fail\n");
     return 0;
   }
   memset(mem, 0, PGSIZE);
@@ -530,7 +526,6 @@ uint64 lazy_mmap(pagetable_t pagetable, uint64 va, int read){
     iunlock(v->file->ip);
     // n may be < PGSIZE, rest already zeroed
     if (n < 0) {
-      printf("negative size write in lazymmap\n");
       return 0;
     }
   }
@@ -540,7 +535,6 @@ uint64 lazy_mmap(pagetable_t pagetable, uint64 va, int read){
   if(v->prot & PROT_WRITE) perm |= PTE_W;
 
   if(mappages(pagetable, PGROUNDDOWN(va), PGSIZE, (uint64)mem, perm) != 0){
-    printf("lazymmap mapping failed\n");
     kfree((void*)mem);
     return 0;
   }
