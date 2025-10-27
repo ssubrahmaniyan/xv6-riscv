@@ -7,7 +7,9 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "fs.h"
-
+#include "fcntl.h"
+#include "sleeplock.h"
+#include "file.h"
 /*
  * the kernel's page table.
  */
@@ -455,6 +457,10 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   uint64 mem;
   struct proc *p = myproc();
 
+  if(va >= MMAPBASE && va <= p->cur_vma_start){
+    // address inside the VMA area of the process 
+    return lazy_mmap(pagetable, va, read);
+  }
   if (va >= p->sz)
     return 0;
   va = PGROUNDDOWN(va);
@@ -472,6 +478,61 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   return mem;
 }
 
+uint64 lazy_mmap(pagetable_t pagetable, uint64 va, int read){
+  // find the VMA in which the mapping exists
+  struct vma_t *v = 0;
+  struct proc *p = myproc();    
+  for(int i = 0; i < NVMA; i++){
+    if(p->vma[i].valid && p->vma[i].start <= va && va < p->vma[i].end){
+      v = &p->vma[i];
+      break;
+    }
+  }
+
+  if(v == 0){
+    printf("no vma slot found\n");
+    return 0;
+  }
+
+  if(read){
+    if(!(v->prot & PROT_READ))
+      return 0;
+  } else {
+    if(!(v->prot & PROT_WRITE))
+      return 0;
+  }
+
+  char *mem = kalloc();
+  if(mem == 0){
+    printf("lazymmap kalloc fail\n");
+    return 0;
+  }
+  memset(mem, 0, PGSIZE);
+  
+  if (v->file) {
+    uint64 off = v->offset + (va - v->start);
+    ilock(v->file->ip);
+    int n = readi(v->file->ip, 0, (uint64)mem, off, PGSIZE);
+    iunlock(v->file->ip);
+    // n may be < PGSIZE, rest already zeroed
+    if (n < 0) {
+      printf("negative size write in lazymmap\n");
+      return 0;
+    }
+  }
+
+  int perm = PTE_V | PTE_U;
+  if(v->prot & PROT_READ) perm |= PTE_R;
+  if(v->prot & PROT_WRITE) perm |= PTE_W;
+
+  if(mappages(pagetable, PGROUNDDOWN(va), PGSIZE, (uint64)mem, perm) != 0){
+    printf("lazymmap mapping failed\n");
+    kfree((void*)mem);
+    return 0;
+  }
+
+  return (uint64)mem;
+}
 int
 ismapped(pagetable_t pagetable, uint64 va)
 {
