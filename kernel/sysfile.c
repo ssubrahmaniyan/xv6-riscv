@@ -572,5 +572,88 @@ sys_mmap(void)
 uint64
 sys_munmap(void)
 {
-  return -1;
+  uint64 addr;
+  int len;
+  
+  argaddr(0, &addr);
+  argint(1, &len);
+  
+  if(len == 0)return -1;
+
+  struct proc *p = myproc();
+  struct vma_t *v = 0;
+
+  uint64 unmap_start = addr;
+  uint64 unmap_end = addr + len;
+  
+  for(int i = 0; i < NVMA; i++){
+    if(p->vma[i].valid && p->vma[i].start <= unmap_start && p->vma[i].end >= unmap_end){
+      printf("found vma for start:%lx, end:%lx, vma: start:%lx end:%lx\n", unmap_start, unmap_end, p->vma[i].start, p->vma[i].end);
+      v = &p->vma[i];
+      break;
+    }
+  }
+
+  if(!v){
+    printf("could not find vma during unmap\n");
+    return -1;
+  }
+
+  // write the file back when shared 
+  if((v->flags & MAP_SHARED) && (v->prot & PROT_WRITE) && v->file){
+    printf("writing back in munmap due to shared\n");
+    struct file *f = v->file;
+
+    for(uint64 a = PGROUNDDOWN(unmap_start); a < unmap_end; a += PGSIZE){
+      pte_t *pte = walk(p->pagetable, a, 0);
+      if(pte && (*pte & PTE_V)){
+        uint64 pa = PTE2PA(*pte);
+        uint64 file_off = v->offset + (a - v->start);
+
+        int bytes = PGSIZE;
+        if(a + bytes > unmap_end)
+          bytes = unmap_end - a;
+
+        uint max_bytes = f->ip->size - file_off;
+        if(max_bytes <= 0)
+          break;
+        if(bytes > max_bytes)
+          bytes = max_bytes;
+
+        begin_op();
+        ilock(f->ip);
+        writei(f->ip, 0, pa, file_off, bytes);
+        iunlock(f->ip);
+        end_op();
+      }
+      printf("write back in mmunmap successful\n");
+    }
+    // begin_op();
+    // ilock(f->ip);
+    // writei(f->ip, 1, v->start, v->offset, len);
+    // iunlock(f->ip);
+    // end_op();
+  }
+
+  pte_t *pte;
+  for(uint64 i = unmap_start; i <= unmap_end; i += PGSIZE){
+    pte = walk(p->pagetable, i, 0);
+    if(pte && (*pte & PTE_V)){
+      uvmunmap(p->pagetable, i, 1, 1);
+    }
+  }
+
+  if(v->start == unmap_start && v->end == unmap_end){
+    fileclose(v->file);
+    v->valid = 0;
+    v->len = 0;
+  } else if(v->start == unmap_start && unmap_end < v->end){
+    v->start = unmap_end;
+    v->len = v->end - v->start;
+  } else if(v->end == unmap_end && unmap_start > v->start){
+    v->end = unmap_end;
+    v->len = v->end - v->start;
+  }
+
+  return 0;
 }
