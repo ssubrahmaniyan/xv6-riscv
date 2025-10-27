@@ -88,6 +88,7 @@ struct vma_t{
   int flags;
   int fd; // file descriptor linked to this VMA
   struct file *file;
+  uint64 offset;
 };
 
 enum procstate { UNUSED, USED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
